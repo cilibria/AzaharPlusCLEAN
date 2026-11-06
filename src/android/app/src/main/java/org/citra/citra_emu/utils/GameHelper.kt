@@ -82,6 +82,32 @@ object GameHelper {
                             Game.MediaType.GAME_CARD
                         )
                     )
+                } else if(listOf("cia", "zcia").contains(FileUtil.getExtension(it.uri))) {
+                    val filePath = it.uri.toString()
+                    var nativePath: String? = null
+                    if (FileUtil.isNativePath(filePath) || filePath.startsWith("!")
+                    ) {
+                        nativePath = filePath
+                    } else {
+                        nativePath = if (it.uri.scheme == "fd") {
+                            it.uri.toString()
+                        } else {
+                            "!" + NativeLibrary.getNativePath(it.uri)
+                        }
+                    }
+
+                    NativeLibrary.registerBundle(nativePath)
+
+                    val game =  getGame(
+                                    it.uri,
+                                    isInstalled = false,
+                                    addedToLibrary = true,
+                                    Game.MediaType.SDMC
+                                )
+
+                    if(game.valid) {
+                        games.add(game)
+                    }
                 }
             }
         }
@@ -109,8 +135,17 @@ object GameHelper {
             gameInfo = GameInfo(nativePath)
         }
 
-        val valid = gameInfo.isValid()
+        var valid = gameInfo.isValid()
         if (!valid) {
+            gameInfo = null
+        }
+
+        val tid_high = gameInfo?.getTitleID()?.shr(32)
+
+        if(tid_high == 0x0004000EL || tid_high == 0x0004008CL       // skip updates and DLCs
+        || tid_high == 0x00040030L || tid_high == 0x00040130L || tid_high == 0x00040138L     // skip system applets, modules and firmwares
+        || tid_high == 0x000400dbL || tid_high == 0x0004001bL || tid_high == 0x0004009bL) {     // skip system archives
+            valid = false
             gameInfo = null
         }
 

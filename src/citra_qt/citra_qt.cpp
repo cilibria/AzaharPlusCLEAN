@@ -2387,7 +2387,9 @@ void GMainWindow::ConnectWidgetEvents() {
             &GMainWindow::OnGameListAddDirectory);
     connect(game_list, &GameList::ShowList, this, &GMainWindow::OnGameListShowList);
     connect(game_list, &GameList::PopulatingCompleted, this,
-            [this] { multiplayer_state->UpdateGameList(game_list->GetModel()); });
+            [this] {
+				UpdateBootHomeMenuState();
+				multiplayer_state->UpdateGameList(game_list->GetModel()); });
 #ifdef ENABLE_DEVELOPER_OPTIONS
     connect(game_list, &GameList::StartingLaunchStressTest, this,
             &GMainWindow::StartLaunchStressTest);
@@ -2814,18 +2816,6 @@ void GMainWindow::BootGame(const QString& filename) {
     const bool is_artic = filename.startsWith(QString::fromStdString("articbase:/")) ||
                           filename.startsWith(QString::fromStdString("articinio:/")) ||
                           filename.startsWith(QString::fromStdString("articinin:/"));
-
-    if (!is_artic && filename.endsWith(QStringLiteral(".cia"))) {
-        const auto answer = QMessageBox::question(
-            this, tr("CIA must be installed before usage"),
-            tr("Before using this CIA, you must install it. Do you want to install it now?"),
-            QMessageBox::Yes | QMessageBox::No);
-
-        if (answer == QMessageBox::Yes)
-            InstallCIA(QStringList(filename));
-
-        return;
-    }
 
     show_artic_label = is_artic;
 
