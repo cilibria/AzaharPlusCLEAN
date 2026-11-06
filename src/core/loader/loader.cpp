@@ -156,6 +156,28 @@ std::unique_ptr<AppLoader> GetLoader(const std::string& filename) {
                              filename, "");
     }
 
+    // adapt to cia
+    if (filename.ends_with(".cia") || filename.ends_with(".zcia")) {
+        FileSys::CIAContainer ciac;
+		std::unique_ptr<FileUtil::IOFileBase> file = std::make_unique<FileUtil::IOFile>(filename, "rb");
+		
+		if (FileUtil::Z3DSReadIOFile::GetUnderlyingFileMagic(file.get()) != std::nullopt) {
+			file = std::make_unique<FileUtil::Z3DSReadIOFile>(std::move(file));
+		}
+		
+        auto res = ciac.Load(std::move(file));
+
+        if (res == Loader::ResultStatus::Success) {
+            u64 title_id = ciac.GetTitleMetadata().GetTitleID();
+            Service::FS::MediaType media_type = Service::AM::GetTitleMediaType(title_id);
+
+            if (Service::AM::getGlobalCiaHandler()->HasTitle(title_id, media_type, 0)) {
+                std::unique_ptr<FileUtil::IOFileBase> ciaFile = Service::AM::getGlobalCiaHandler()->OpenContentFile(title_id, media_type, 0);
+                return std::make_unique<Loader::AppLoader_NCCH>(Core::System::GetInstance(), std::move(*ciaFile));
+            }
+        }
+    }
+
     FileUtil::IOFile file(filename, "rb");
     if (!file.IsOpen()) {
         LOG_ERROR(Loader, "Failed to load file {}", filename);
