@@ -116,6 +116,7 @@
 #include "core/hle/service/fs/archive.h"
 #include "core/hle/service/nfc/nfc.h"
 #include "core/loader/loader.h"
+#include "core/loader/ncch.h"
 #include "core/movie.h"
 #include "core/savestate.h"
 #include "core/system_titles.h"
@@ -141,6 +142,8 @@ Q_IMPORT_PLUGIN(QWindowsIntegrationPlugin);
 #ifdef HAVE_SDL2
 #include <SDL.h>
 #endif
+
+#include "core/hw/unique_data.h"
 
 constexpr int default_mouse_timeout = 2500;
 
@@ -1238,6 +1241,8 @@ void GMainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Load_File, &GMainWindow::OnMenuLoadFile);
     connect_menu(ui->action_Install_CIA, &GMainWindow::OnMenuInstallCIA);
     connect_menu(ui->action_Connect_Artic, &GMainWindow::OnMenuConnectArticBase);
+    connect_menu(ui->action_Remove_Azahar_Encryption, &GMainWindow::OnMenuRemoveAzaharEncryption);
+    connect_menu(ui->action_Revert_Encryption_Removal, &GMainWindow::OnMenuRevertEncryptionRemoval);
     connect_menu(ui->action_Setup_System_Files, &GMainWindow::OnMenuSetUpSystemFiles);
     for (u32 region = 0; region < Core::NUM_SYSTEM_TITLE_REGIONS; region++) {
         connect_menu(ui->menu_Boot_Home_Menu->actions().at(region),
@@ -1518,11 +1523,17 @@ bool GMainWindow::LoadROM(const QString& filename) {
             break;
 
         case Core::System::ResultStatus::ErrorLoader_ErrorEncrypted: {
-            QMessageBox::critical(this, tr("Encrypted application"),
-                                  tr("Encrypted applications are not supported.<br/>"
-                                     "<a "
-                                     "href='https://azahar-emu.org/blog/game-loading-changes/'>"
-                                     "Please check our blog for more info.</a>"));
+            QMessageBox::critical(
+                this, tr("ROM Encrypted"),
+                tr("Your ROM is encrypted. <br/>Please follow the guides to redump your "
+                   "<a "
+                   "href='https://web.archive.org/web/20240304210021/https://citra-emu.org/wiki/"
+                   "dumping-game-cartridges/'>game "
+                   "cartridges</a> or "
+                   "<a "
+                   "href='https://web.archive.org/web/20240304210011/https://citra-emu.org/wiki/"
+                   "dumping-installed-titles/'>installed "
+                   "titles</a>."));
             break;
         }
         case Core::System::ResultStatus::ErrorLoader_ErrorInvalidFormat:
@@ -1750,6 +1761,8 @@ void GMainWindow::ShutdownGame() {
     if (!emulation_running) {
         return;
     }
+
+	Loader::resetProgramId();
 
     if (ui->action_Fullscreen->isChecked()) {
         HideFullscreen();
@@ -2564,6 +2577,52 @@ void GMainWindow::OnMenuConnectArticBase() {
     }
 }
 
+void GMainWindow::OnMenuRevertEncryptionRemoval() {
+	game_list->SetDirectoryWatcherEnabled(false);
+	int res = HW::UniqueData::RevertEncryptionRemoval();
+	
+	if(res == 0)
+		QMessageBox::information(this, tr("AzaharPlus"), tr("Nothing to revert"));
+	else
+		QMessageBox::information(this, tr("AzaharPlus"), tr("%1 file(s) successfully reverted").arg(res));
+	
+	game_list->SetDirectoryWatcherEnabled(true);
+}
+
+void GMainWindow::OnMenuRemoveAzaharEncryption() {
+    const std::vector<std::string> paths = HW::UniqueData::GetAppFilepaths();
+	
+	if(paths.size() == 0)
+	{
+		QMessageBox::information(this, tr("AzaharPlus"), tr("Nothing to decrypt"));
+		return;
+	}
+	
+    game_list->SetDirectoryWatcherEnabled(false);
+	
+	std::map<int, int> results;
+    QProgressDialog progress(tr("Removing Azahar encryption..."), tr("Abort"), 0, (int)paths.size(), this);
+    progress.setWindowModality(Qt::WindowModal);
+
+	for(size_t i=0; i<paths.size(); i++)
+	{
+		progress.setValue((int)i);
+		
+		if (progress.wasCanceled())
+        {
+			break;
+		}
+		
+		results[HW::UniqueData::RemoveAzaharEncryption(paths[i])]++;
+	}
+	
+	progress.setValue((int)paths.size());
+	
+	QMessageBox::information(this, tr("AzaharPlus"), tr("%1 file(s) succesfully decrypted\n%2 file(s) file system errors\n%3 file(s) unable to be decrypted").arg(results[0]).arg(results[1]).arg(results[2]));
+
+	game_list->SetDirectoryWatcherEnabled(true);
+}
+
 void GMainWindow::OnMenuBootHomeMenu(u32 region) {
     BootGame(QString::fromStdString(Core::GetHomeMenuNcchPath(region)));
 }
@@ -2617,11 +2676,10 @@ void GMainWindow::OnCIAInstallReport(Service::AM::InstallStatus status, QString 
         QMessageBox::critical(this, tr("Invalid File"), tr("%1 is not a valid CIA").arg(filename));
         break;
     case Service::AM::InstallStatus::ErrorEncrypted:
-        QMessageBox::critical(this, tr("CIA Encrypted"),
-                              tr("Your CIA file is encrypted.<br/>"
-                                 "<a "
-                                 "href='https://azahar-emu.org/blog/game-loading-changes/'>"
-                                 "Please check our blog for more info.</a>"));
+        QMessageBox::critical(this, tr("Encrypted File"),
+                              tr("%1 must be decrypted "
+                                 "before being used with Azahar. A real 3DS is required.")
+                                  .arg(filename));
         break;
     case Service::AM::InstallStatus::ErrorFileNotFound:
         QMessageBox::critical(this, tr("Unable to find File"),
