@@ -709,7 +709,7 @@ struct Values {
     Setting<bool> enable_exception_handler{false, Keys::enable_exception_handler};
 
     // WebService
-    Setting<std::string> web_api_url{"", Keys::web_api_url};
+    Setting<std::string> web_api_url{"http://88.198.47.46:5000", Keys::web_api_url};
     Setting<std::string> network_token{"", Keys::network_token};
 
     // Miscellaneous

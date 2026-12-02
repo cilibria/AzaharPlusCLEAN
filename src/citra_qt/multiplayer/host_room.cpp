@@ -33,10 +33,9 @@ HostRoomWindow::HostRoomWindow(Core::System& system_, QWidget* parent, QStandard
       ui(std::make_unique<Ui::HostRoom>()), system{system_}, announce_multiplayer_session(session) {
     ui->setupUi(this);
 
-    ui->username->setReadOnly(true);
-
     // set up validation for all of the fields
     ui->room_name->setValidator(validation.GetRoomName());
+    ui->username->setValidator(validation.GetNickname());
     ui->port->setValidator(validation.GetPort());
     ui->port->setPlaceholderText(QString::number(Network::DefaultRoomPort));
 
@@ -53,6 +52,11 @@ HostRoomWindow::HostRoomWindow(Core::System& system_, QWidget* parent, QStandard
     connect(ui->host, &QPushButton::clicked, this, &HostRoomWindow::Host);
 
     // Restore the settings:
+    ui->username->setText(UISettings::values.room_nickname);
+    if (ui->username->text().isEmpty()) {
+        // Use system user name as nickname by default
+        ui->username->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
+    }
     ui->room_name->setText(UISettings::values.room_name);
     ui->port->setText(UISettings::values.room_port);
     ui->max_player->setValue(UISettings::values.max_player);
@@ -87,7 +91,7 @@ void HostRoomWindow::RetranslateUi() {
 }
 
 void HostRoomWindow::showEvent(QShowEvent* event) {
-    ui->username->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
+//    ui->username->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
     QDialog::showEvent(event);
 }
 
@@ -108,9 +112,7 @@ std::unique_ptr<Network::VerifyUser::Backend> HostRoomWindow::CreateVerifyBacken
 }
 
 void HostRoomWindow::Host() {
-    QString username = ui->username->text();
-    int pos = 0;
-    if (validation.GetNickname()->validate(username, pos) != QValidator::State::Acceptable) {
+    if (!ui->username->hasAcceptableInput()) {
         NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::USERNAME_NOT_VALID);
         return;
     }
@@ -204,6 +206,7 @@ void HostRoomWindow::Host() {
                      Service::CFG::GetConsoleMacAddress(system), password, token);
 
         // Store settings
+        UISettings::values.room_nickname = ui->username->text();
         UISettings::values.room_name = ui->room_name->text();
         UISettings::values.game_id =
             ui->game_list->currentData(GameListItemPath::ProgramIdRole).toLongLong();

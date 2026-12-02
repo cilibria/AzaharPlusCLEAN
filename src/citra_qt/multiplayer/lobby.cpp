@@ -53,7 +53,12 @@ Lobby::Lobby(Core::System& system_, QWidget* parent, QStandardItemModel* list,
     ui->room_list->setExpandsOnDoubleClick(false);
     ui->room_list->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    ui->nickname->setReadOnly(true);
+    ui->nickname->setValidator(validation.GetNickname());
+    ui->nickname->setText(UISettings::values.nickname);
+    if (ui->nickname->text().isEmpty()) {
+        // Use system user name as nickname by default
+        ui->nickname->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
+    }
 
     // UI Buttons
     connect(ui->refresh_list, &QPushButton::clicked, this, &Lobby::RefreshLobby);
@@ -61,6 +66,7 @@ Lobby::Lobby(Core::System& system_, QWidget* parent, QStandardItemModel* list,
     connect(ui->games_owned, &QCheckBox::toggled, proxy, &LobbyFilterProxyModel::SetFilterOwned);
     connect(ui->hide_empty, &QCheckBox::toggled, proxy, &LobbyFilterProxyModel::SetFilterEmpty);
     connect(ui->hide_full, &QCheckBox::toggled, proxy, &LobbyFilterProxyModel::SetFilterFull);
+    connect(ui->hide_locked, &QCheckBox::toggled, proxy, &LobbyFilterProxyModel::SetFilterLocked);
     connect(ui->room_list, &QTreeView::doubleClicked, this, &Lobby::OnJoinRoom);
     connect(ui->room_list, &QTreeView::clicked, this, &Lobby::OnExpandRoom);
 
@@ -100,7 +106,7 @@ void Lobby::RetranslateUi() {
 }
 
 void Lobby::showEvent(QShowEvent* event) {
-    ui->nickname->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
+//    ui->nickname->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
     QDialog::showEvent(event);
 }
 
@@ -134,9 +140,7 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
     if (source.parent() != QModelIndex()) {
         index = source.parent();
     }
-    QString nickname_qs = ui->nickname->text();
-    int pos = 0;
-    if (validation.GetNickname()->validate(nickname_qs, pos) != QValidator::State::Acceptable) {
+    if (!ui->nickname->hasAcceptableInput()) {
         NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::USERNAME_NOT_VALID);
         return;
     }
@@ -183,6 +187,7 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
     // TODO(jroweboy): disable widgets and display a connecting while we wait
 
     // Save settings
+    UISettings::values.nickname = ui->nickname->text();
     UISettings::values.ip = proxy->data(connection_index, LobbyItemHost::HostIPRole).toString();
     UISettings::values.port = proxy->data(connection_index, LobbyItemHost::HostPortRole).toString();
     UISettings::values.multiplayer_filter_text = ui->search->text();
@@ -316,6 +321,14 @@ bool LobbyFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& s
             return false;
         }
     }
+	
+	if (filter_locked) {
+        QModelIndex password_index = sourceModel()->index(sourceRow, Column::ROOM_NAME);
+		bool has_password = sourceModel()->data(password_index, LobbyItemName::PasswordRole).toBool();
+        if (has_password) {
+            return false;
+        }
+    }
 
     // filter by search parameters
     if (!filter_search.isEmpty()) {
@@ -382,6 +395,11 @@ void LobbyFilterProxyModel::SetFilterEmpty(bool filter) {
 
 void LobbyFilterProxyModel::SetFilterFull(bool filter) {
     filter_full = filter;
+    invalidate();
+}
+
+void LobbyFilterProxyModel::SetFilterLocked(bool filter) {
+    filter_locked = filter;
     invalidate();
 }
 

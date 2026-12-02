@@ -34,7 +34,7 @@ enum class StringSetting(
         CitraSettings.SECTION_CAMERA,
         "_back"
     ),
-    WEB_API_URL(SettingKeys.web_api_url(), CitraSettings.SECTION_NETWORK, ""),
+    WEB_API_URL(SettingKeys.web_api_url(), CitraSettings.SECTION_NETWORK, "http://88.198.47.46:5000"),
     NETWORK_TOKEN(SettingKeys.network_token(), CitraSettings.SECTION_NETWORK, "");
 
     override fun valueFromString(string: String) = string

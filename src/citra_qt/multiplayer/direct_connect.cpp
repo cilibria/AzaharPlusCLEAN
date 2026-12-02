@@ -29,7 +29,12 @@ DirectConnectWindow::DirectConnectWindow(Core::System& system_, QWidget* parent)
     watcher = new QFutureWatcher<void>;
     connect(watcher, &QFutureWatcher<void>::finished, this, &DirectConnectWindow::OnConnection);
 
-    ui->nickname->setReadOnly(true);
+    ui->nickname->setValidator(validation.GetNickname());
+    ui->nickname->setText(UISettings::values.nickname);
+    if (ui->nickname->text().isEmpty()) {
+        // Use system user name as nickname by default
+        ui->nickname->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
+    }
     ui->ip->setValidator(validation.GetIP());
     ui->ip->setText(UISettings::values.ip);
     ui->port->setValidator(validation.GetPort());
@@ -47,15 +52,12 @@ void DirectConnectWindow::RetranslateUi() {
 }
 
 void DirectConnectWindow::showEvent(QShowEvent* event) {
-    ui->nickname->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
+//    ui->nickname->setText(QString::fromStdString(Service::CFG::GetUsername(system)));
     QDialog::showEvent(event);
 }
 
 void DirectConnectWindow::Connect() {
-
-    int pos = 0;
-    QString nickname = ui->nickname->text();
-    if (validation.GetNickname()->validate(nickname, pos) != QValidator::Acceptable) {
+    if (!ui->nickname->hasAcceptableInput()) {
         NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::USERNAME_NOT_VALID);
         return;
     }
@@ -80,6 +82,7 @@ void DirectConnectWindow::Connect() {
     }
 
     // Store settings
+    UISettings::values.nickname = ui->nickname->text();
     UISettings::values.ip = ui->ip->text();
     UISettings::values.port =
         !ui->port->text().isEmpty() ? ui->port->text() : UISettings::values.port;
