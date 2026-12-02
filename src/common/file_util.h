@@ -50,6 +50,8 @@
 
 namespace FileUtil {
 
+void setProgramId(std::string id);
+
 // User paths for GetUserPath
 enum class UserPath {
     CacheDir,
