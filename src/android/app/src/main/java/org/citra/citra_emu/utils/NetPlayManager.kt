@@ -12,13 +12,16 @@ import android.app.Activity
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.preference.PreferenceManager
 import java.net.Inet4Address
 import org.citra.citra_emu.CitraApplication
+import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.R
 import org.citra.citra_emu.dialogs.ChatMessage
 
@@ -131,12 +134,21 @@ object NetPlayManager {
         adapterRefreshListener = listener
     }
 
-    fun getUsername(): String {
-        SystemSaveGame.load()
-        return SystemSaveGame.getUsername()
+    fun getUsername(activity: Context): String {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+        var name = NativeLibrary.getSystemUsername()
+        if (name.isEmpty()) {
+            name = "AzaharPlus${(Math.random() * 100).toInt()}"
+        }
+        return prefs.getString("NetPlayUsername", name) ?: name
     }
 
-    fun isUsernameValid(): Boolean = getUsername().matches(usernameRegex)
+    fun isUsernameValid(activity: Context): Boolean = getUsername(activity).matches(usernameRegex)
+
+    fun setUsername(activity: Activity, name: String) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+        prefs.edit().putString("NetPlayUsername", name).apply()
+    }
 
     fun getRoomAddress(activity: Activity): String {
         val prefs = PreferenceManager.getDefaultSharedPreferences(activity)

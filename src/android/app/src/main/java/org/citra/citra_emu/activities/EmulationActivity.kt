@@ -310,6 +310,7 @@ class EmulationActivity : AppCompatActivity() {
         instance = null
         secondaryDisplayManager.releasePresentation()
         secondaryDisplayManager.releaseVD()
+        NetPlayDialog.stopWifiDirect()
 
         if (isFinishing) {
             CitraSettings.activeSettings.changeToGlobalContext()

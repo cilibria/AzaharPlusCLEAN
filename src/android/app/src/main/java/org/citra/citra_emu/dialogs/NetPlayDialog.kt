@@ -8,7 +8,10 @@
 
 package org.citra.citra_emu.dialogs
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
@@ -18,37 +21,70 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.PopupMenu
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pManager
 import android.widget.Toast
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+import androidx.core.content.ContextCompat.registerReceiver
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.citra.citra_emu.CitraApplication
+import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.R
 import org.citra.citra_emu.databinding.DialogMultiplayerConnectBinding
 import org.citra.citra_emu.databinding.DialogMultiplayerLobbyBinding
 import org.citra.citra_emu.databinding.DialogMultiplayerRoomBinding
+import org.citra.citra_emu.databinding.DialogWifiDirectSearchingBinding
 import org.citra.citra_emu.databinding.ItemBanListBinding
 import org.citra.citra_emu.databinding.ItemButtonNetplayBinding
 import org.citra.citra_emu.databinding.ItemTextNetplayBinding
+import org.citra.citra_emu.databinding.ItemWifiDirectPeerBinding
 import org.citra.citra_emu.dialogs.ChatDialog
 import org.citra.citra_emu.utils.CompatUtils
 import org.citra.citra_emu.utils.GameHelper
 import org.citra.citra_emu.utils.NetPlayManager
+import org.citra.citra_emu.utils.WifiDirectManager
 
 class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
     private lateinit var adapter: NetPlayAdapter
-
     data class PreferredGame(val name: String, val id: Long) {
         override fun toString(): String = name
     }
     private val preferredGameList: MutableList<PreferredGame> = mutableListOf()
     private var selectedPreferredGame = 0
 
+    companion object {
+        // Kept alive across NetPlayDialog instances: the Wi-Fi Direct group must remain up
+        // for the duration of the multiplayer session, which outlasts the connection dialog.
+        // Cleared (and the group torn down) when the user leaves the lobby.
+        private var activeWifiDirectManager: WifiDirectManager? = null
+
+        /** Call from the host Activity's onDestroy to ensure the Wi-Fi Direct group is torn down. */
+        fun stopWifiDirect() {
+            activeWifiDirectManager?.stop()
+            activeWifiDirectManager = null
+        }
+
+        var thisDeviceName = "This Device"
+    }
+
+    class WifiDirectBroadcastRcv : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val device = intent?.getParcelableExtra<WifiP2pDevice>(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE)
+            thisDeviceName = device?.deviceName!!
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val intentFilter = IntentFilter(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
+        val receiver = WifiDirectBroadcastRcv();
+        registerReceiver(context, receiver, intentFilter, RECEIVER_NOT_EXPORTED)
         behavior.state = BottomSheetBehavior.STATE_EXPANDED
         behavior.state = BottomSheetBehavior.STATE_EXPANDED
         behavior.skipCollapsed =
@@ -66,7 +102,10 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                     adapter.loadMultiplayerMenu()
                     btnLeave.setOnClickListener {
                         NetPlayManager.netPlayLeaveRoom()
+                        activeWifiDirectManager?.stop()
+                        activeWifiDirectManager = null
                         dismiss()
+                        NetPlayDialog(context).show()
                     }
                     btnChat.setOnClickListener {
                         ChatDialog(context).show()
@@ -105,8 +144,12 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                         showNetPlayInputDialog(false)
                         dismiss()
                     }
+                    btnWifiDirect.setOnClickListener {
+                        showWifiDirectDialog()
+                        dismiss()
+                    }
                     btnLobbyBrowser.setOnClickListener {
-                        if (!NetPlayManager.isUsernameValid()) {
+                        if (!NetPlayManager.isUsernameValid(context)) {
                             Toast.makeText(
                                 it.context,
                                 it.context.getString(R.string.username_invalid),
@@ -123,6 +166,108 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
         }
     }
 
+    private fun showWifiDirectDialog() {
+        val activity = CompatUtils.findActivity(context)
+        activeWifiDirectManager?.stop()  // clean up any stale group from a previous session
+        val wifiDirectManager = WifiDirectManager(activity)
+        activeWifiDirectManager = wifiDirectManager
+
+        if (!wifiDirectManager.hasPermission()) {
+            ActivityCompat.requestPermissions(
+                activity,
+                wifiDirectManager.getRequiredPermissions(),
+                0
+            )
+            Toast.makeText(context, R.string.multiplayer_wifi_direct_permission_needed, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val dialog = BottomSheetDialog(activity)
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+        dialog.setCancelable(false)
+
+        val binding = DialogWifiDirectSearchingBinding.inflate(LayoutInflater.from(activity))
+        dialog.setContentView(binding.root)
+
+        val peerAdapter = WifiDirectPeerAdapter { device ->
+            wifiDirectManager.connectToSelectedPeer(device)
+        }
+        binding.recyclerPeers.layoutManager = LinearLayoutManager(activity)
+        binding.recyclerPeers.adapter = peerAdapter
+
+        var connectionSucceeded = false
+
+        wifiDirectManager.listener = object : WifiDirectManager.Listener {
+            override fun onSearching() {
+                binding.progress.visibility = View.VISIBLE
+                binding.recyclerPeers.visibility = View.GONE
+                binding.textStatus.text = activity.getString(R.string.multiplayer_wifi_direct_searching, thisDeviceName)
+            }
+
+            override fun onPeersFound(peers: List<WifiP2pDevice>) {
+                if (peers.isEmpty()) {
+                    binding.progress.visibility = View.VISIBLE
+                    binding.recyclerPeers.visibility = View.GONE
+                    binding.textStatus.text = activity.getString(R.string.multiplayer_wifi_direct_searching, thisDeviceName)
+                } else {
+                    binding.progress.visibility = View.GONE
+                    binding.recyclerPeers.visibility = View.VISIBLE
+                    binding.textStatus.text = activity.getString(R.string.multiplayer_wifi_direct_select_peer, thisDeviceName)
+                    peerAdapter.submitList(peers)
+                }
+            }
+
+            override fun onConnecting(peerName: String) {
+                binding.recyclerPeers.visibility = View.GONE
+                binding.progress.visibility = View.VISIBLE
+                binding.textStatus.text = activity.getString(R.string.multiplayer_wifi_direct_connecting, thisDeviceName, peerName)
+            }
+
+            override fun onSettingUp(isHost: Boolean) {
+                binding.textStatus.text = activity.getString(
+                    if (isHost) R.string.multiplayer_wifi_direct_setting_up_host
+                    else R.string.multiplayer_wifi_direct_setting_up_client, thisDeviceName
+                )
+            }
+
+            override fun onSuccess(isHost: Boolean) {
+                connectionSucceeded = true
+                dialog.dismiss()
+                Toast.makeText(
+                    CitraApplication.appContext,
+                    if (isHost) R.string.multiplayer_create_room_success else R.string.multiplayer_join_room_success,
+                    Toast.LENGTH_LONG
+                ).show()
+                NetPlayDialog(context).show()
+            }
+
+            override fun onError(message: String) {
+                dialog.dismiss()
+                Toast.makeText(CitraApplication.appContext, message, Toast.LENGTH_LONG).show()
+                NetPlayDialog(context).show()
+            }
+        }
+
+        binding.btnCancel.setOnClickListener {
+            dialog.dismiss()
+            NetPlayDialog(context).show()
+        }
+
+        // On cancel/error: tear down the group immediately and clear the reference.
+        // On success: leave the group alive — the multiplayer session runs over it.
+        //             The reference is kept in activeWifiDirectManager until the lobby is left.
+        dialog.setOnDismissListener {
+            if (!connectionSucceeded) {
+                wifiDirectManager.stop()
+                activeWifiDirectManager = null
+            }
+        }
+
+        dialog.show()
+        wifiDirectManager.startDiscovery()
+    }
     data class NetPlayItems(val option: Int, val name: String, val type: Int, val id: Int = 0) {
         companion object {
             const val MULTIPLAYER_ROOM_TEXT = 1
@@ -191,9 +336,9 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                 PopupMenu(view.context, view).apply {
                     inflate(R.menu.menu_netplay_member)
                     menu.findItem(R.id.action_kick).isEnabled =
-                        isModerator && netPlayItems.name != NetPlayManager.getUsername()
+                        isModerator && netPlayItems.name != NetPlayManager.getUsername(context)
                     menu.findItem(R.id.action_ban).isEnabled =
-                        isModerator && netPlayItems.name != NetPlayManager.getUsername()
+                        isModerator && netPlayItems.name != NetPlayManager.getUsername(context)
                     setOnMenuItemClickListener { item ->
                         if (item.itemId == R.id.action_kick) {
                             NetPlayManager.netPlayKickUser(netPlayItems.name)
@@ -311,7 +456,10 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
         val activity = CompatUtils.findActivity(context)
         val dialog = BottomSheetDialog(activity)
 
-        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.setOnDismissListener {
+            NetPlayDialog(context).show()
+        }
+
         dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         dialog.behavior.skipCollapsed =
             context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -335,7 +483,7 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
             }
         )
         binding.ipPort.setText(NetPlayManager.getRoomPort(activity))
-        binding.username.setText(NetPlayManager.getUsername())
+        binding.username.setText(NetPlayManager.getUsername(activity))
 
         binding.dropdownPreferedGameName.apply {
             setAdapter(
@@ -356,6 +504,12 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
             selectedPreferredGame = position
         }
         selectedPreferredGame = 0
+        if (isCreateRoom && NativeLibrary.isRunning()) {
+            val runningTitleId = NativeLibrary.getRunningTitleId()
+            if (runningTitleId != 0L) {
+                selectedPreferredGame = preferredGameList.indexOfFirst { it.id == runningTitleId }.coerceAtLeast(0)
+            }
+        }
         binding.dropdownPreferedGameName.setText(
             (
                 binding.dropdownPreferedGameName.adapter.getItem(
@@ -367,6 +521,9 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
 
         binding.preferedGameName.visibility = if (isCreateRoom) View.VISIBLE else View.GONE
         binding.roomName.visibility = if (isCreateRoom) View.VISIBLE else View.GONE
+        if (isCreateRoom) {
+            binding.roomName.setText(activity.getString(R.string.multiplayer_default_room_name, NetPlayManager.getUsername(activity)))
+        }
         binding.maxPlayersContainer.visibility = if (isCreateRoom) View.VISIBLE else View.GONE
         binding.maxPlayersLabel.text = context.getString(
             R.string.multiplayer_max_players_value,
@@ -378,17 +535,8 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                 context.getString(R.string.multiplayer_max_players_value, value.toInt())
         }
 
-        binding.username.setOnClickListener {
-            Toast.makeText(
-                it.context,
-                it.context.getString(R.string.username_uses_system),
-                Toast.LENGTH_LONG
-            ).show()
-            true
-        }
-
         binding.btnConfirm.setOnClickListener {
-            if (!NetPlayManager.isUsernameValid()) {
+            if (!NetPlayManager.isUsernameValid(context)) {
                 Toast.makeText(
                     it.context,
                     it.context.getString(R.string.username_invalid),
@@ -423,6 +571,17 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                 return@setOnClickListener
             }
 
+            if (isCreateRoom && preferedGame.name.isEmpty()) {
+                Toast.makeText(
+                    activity,
+                    R.string.multiplayer_prefered_game_name_invalid,
+                    Toast.LENGTH_LONG
+                ).show()
+                binding.btnConfirm.isEnabled = true
+                binding.btnConfirm.text = activity.getString(R.string.original_button_text)
+                return@setOnClickListener
+            }
+
             if (ipAddress.length < 7 || username.length < 5) {
                 Toast.makeText(activity, R.string.multiplayer_input_invalid, Toast.LENGTH_LONG)
                     .show()
@@ -446,6 +605,7 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                     }
 
                     if (result == 0) {
+                        NetPlayManager.setUsername(activity, username)
                         NetPlayManager.setRoomPort(activity, portStr)
                         if (!isCreateRoom) NetPlayManager.setRoomAddress(activity, ipAddress)
                         Toast.makeText(
@@ -557,5 +717,30 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                 notifyItemRemoved(position)
             }
         }
+    }
+
+    private class WifiDirectPeerAdapter(
+        private val onPeerSelected: (WifiP2pDevice) -> Unit
+    ) : RecyclerView.Adapter<WifiDirectPeerAdapter.ViewHolder>() {
+
+        private var peers: List<WifiP2pDevice> = emptyList()
+
+        class ViewHolder(val binding: ItemWifiDirectPeerBinding) : RecyclerView.ViewHolder(binding.root)
+
+        fun submitList(newPeers: List<WifiP2pDevice>) {
+            peers = newPeers
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
+            ViewHolder(ItemWifiDirectPeerBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val device = peers[position]
+            holder.binding.itemPeerName.text = device.deviceName?.takeIf { it.isNotEmpty() } ?: device.deviceAddress
+            holder.binding.root.setOnClickListener { onPeerSelected(device) }
+        }
+
+        override fun getItemCount() = peers.size
     }
 }
