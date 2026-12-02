@@ -260,10 +260,11 @@ jobs:
           (Get-Content ports\x264\portfile.cmake) -replace 'GITLAB_URL https://code.videolan.org/', 'GITLAB_URL https://code.videolan.org' | Set-Content ports\x264\portfile.cmake
           # =====================================================
           .\bootstrap-vcpkg.bat -disableMetrics
-      - name: Build FFmpeg (MSVC)
+      - name: Install FFmpeg and zlib (MSVC)
         if: ${{ matrix.target == 'msvc' }}
         run: vcpkg install
           ffmpeg[avcodec,avfilter,avformat,swresample,aom,dav1d,mp3lame,opus,snappy,soxr,theora,vorbis,vpx,vulkan,x264,x265]:x64-windows-release
+          zlib:x64-windows-release
       - name: Install vulkan-sdk (MSVC)
         if: ${{ matrix.target == 'msvc' }}
         run: |

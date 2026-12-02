@@ -547,4 +547,8 @@ if(NOT USE_SYSTEM_XXHASH)
 endif()
 
 set(ENABLE_OPENSSL OFF CACHE BOOL "" FORCE)
+if(MINGW AND TARGET libzstd_static AND NOT TARGET zstd::libzstd_static)
+    # libzip uses the namespaced target when building a static library.
+    add_library(zstd::libzstd_static ALIAS libzstd_static)
+endif()
 add_subdirectory(libzip EXCLUDE_FROM_ALL)
