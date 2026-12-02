@@ -76,7 +76,7 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
     }
 
     private fun sendMessage(message: String) {
-        val username = NetPlayManager.getUsername()
+        val username = NetPlayManager.getUsername(context)
         NetPlayManager.netPlaySendMessage(message)
 
         val chatMessage = ChatMessage(
