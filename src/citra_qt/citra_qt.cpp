@@ -117,6 +117,7 @@
 #include "core/hle/service/nfc/nfc.h"
 #include "core/loader/loader.h"
 #include "core/loader/ncch.h"
+#include "core/zip_pass.h"
 #include "core/movie.h"
 #include "core/savestate.h"
 #include "core/system_titles.h"
@@ -1253,6 +1254,9 @@ void GMainWindow::ConnectMenuEvents() {
                      [this, region] { OnMenuBootHomeMenu(region); });
     }
     connect_menu(ui->action_Exit, &QMainWindow::close, QAction::QuitRole);
+    connect_menu(ui->action_Export_ZipPass, &GMainWindow::OnExportZipPass);
+    connect_menu(ui->action_Import_ZipPass, &GMainWindow::OnImportZipPass);
+    connect_menu(ui->action_Clear_StreetPass_Config, &GMainWindow::OnClearStreetPassConfig);
     connect_menu(ui->action_Load_Amiibo, &GMainWindow::OnLoadAmiibo);
     connect_menu(ui->action_Remove_Amiibo, &GMainWindow::OnRemoveAmiibo);
     connect_menu(ui->action_Open_Citra_Folder, &GMainWindow::OnOpenCitraFolder);
@@ -1359,6 +1363,7 @@ void GMainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_FAQ, []() {
         QDesktopServices::openUrl(QUrl(QStringLiteral("https://azahar-emu.org/pages/faq/")));
     });
+    connect_menu(ui->action_libzip, &GMainWindow::OnMenuLibzipLicence);
     connect_menu(ui->action_About, &GMainWindow::OnMenuAboutCitra, QAction::AboutRole);
 }
 
@@ -1380,6 +1385,10 @@ void GMainWindow::UpdateMenuState() {
     for (QAction* action : running_actions) {
         action->setEnabled(emulation_running);
     }
+
+	ui->action_Export_ZipPass->setEnabled(!emulation_running);
+	ui->action_Import_ZipPass->setEnabled(!emulation_running);
+	ui->action_Clear_StreetPass_Config->setEnabled(!emulation_running);
 
     ui->action_Capture_Screenshot->setEnabled(emulation_running);
     ui->action_Advance_Frame->setEnabled(emulation_running && is_paused);
@@ -1767,6 +1776,7 @@ void GMainWindow::ShutdownGame() {
     }
 
 	Loader::resetProgramId();
+	Core::importQueuedZipPass();
 
     if (ui->action_Fullscreen->isChecked()) {
         HideFullscreen();
@@ -3290,6 +3300,72 @@ void GMainWindow::OnConfigure() {
     }
 }
 
+void GMainWindow::OnExportZipPass() {
+	QString out_path = QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::UserDir));
+	QString fileName = QFileDialog::getSaveFileName(this, tr("Export ZipPass Data"),
+													out_path,
+													tr("ZipPass (*.pass.zip)"));
+	if(fileName.length() == 0) return;
+	
+	int ret = Core::exportZipPass(fileName.toStdString());
+	
+	if(ret < 0){
+		QMessageBox::critical(this, tr("Export ZipPass Data"), tr("Failure"));
+	}else if(ret == 0){
+		QMessageBox::warning(this, tr("Export ZipPass Data"), tr("Nothing to export"));
+	}else{
+		QMessageBox::information(this, tr("Export ZipPass Data"), tr("Success"));
+	}
+}
+
+void GMainWindow::OnClearStreetPassConfig() {
+	Core::clearStreetPassConfig();
+	
+	QMessageBox::information(this, tr("Clear StreetPass Configuration"), tr("Success"));
+}
+
+void GMainWindow::OnImportZipPass() {
+	QString out_path = QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::UserDir));
+	QStringList fileNames = QFileDialog::getOpenFileNames(this, tr("Import ZipPass Data"),
+													out_path,
+													tr("ZipPass (*.pass.zip)"));
+	int ret = 0;
+	int err = 0;
+	
+	if(fileNames.size() == 0) return;
+	
+	for (const QString& fileName: fileNames){
+		int res = Core::importZipPass(fileName.toStdString());
+		
+		if(res < -1) {
+			if(res == -2) {
+				QMessageBox::critical(this, tr("Import ZipPass Data"), tr("ZipPass requires System Files installed"));
+			} else if(res == -3) {
+				QMessageBox::critical(this, tr("Import ZipPass Data"), tr("ZipPass requires LLE modules enabled"));
+			} else {
+				QMessageBox::critical(this, tr("Import ZipPass Data"), tr("Unknown ZipPass error"));
+			}
+			
+			return;
+		}
+		
+		if(res > 0) ret++;
+        if(res < 0) err++;
+	}
+	
+	game_list->PopulateAsync(UISettings::values.game_dirs);
+	
+	if(err > 0 && ret == 0) ret = -1;
+	
+	if(ret < 0){
+		QMessageBox::critical(this, tr("Import ZipPass Data"), tr("Failure"));
+	}else if(ret == 0){
+		QMessageBox::warning(this, tr("Import ZipPass Data"), tr("Nothing to import"));
+	}else{
+		QMessageBox::information(this, tr("Import ZipPass Data"), tr("Success"));
+	}
+}
+
 void GMainWindow::OnLoadAmiibo() {
     if (!emu_thread || !emu_thread->IsRunning()) [[unlikely]] {
         return;
@@ -4415,6 +4491,41 @@ void GMainWindow::OnCoreError(Core::System::ResultStatus result, std::string det
     }
 }
 
+void GMainWindow::OnMenuLibzipLicence() {
+    QMessageBox::information(this, tr("libzip licence"), tr(
+"Copyright (C) 1999-2020 Dieter Baron and Thomas Klausner\n\
+\n\
+The authors can be contacted at <info@libzip.org>\n\
+\n\
+Redistribution and use in source and binary forms, with or without \
+modification, are permitted provided that the following conditions \
+are met:\n\
+\n\
+1. Redistributions of source code must retain the above copyright \
+notice, this list of conditions and the following disclaimer.\n\
+\n\
+2. Redistributions in binary form must reproduce the above copyright \
+notice, this list of conditions and the following disclaimer in \
+the documentation and/or other materials provided with the \
+distribution.\n\
+\n\
+3. The names of the authors may not be used to endorse or promote \
+products derived from this software without specific prior \
+written permission.\n\
+\n\
+THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS \
+OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED \
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE \
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY \
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL \
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE \
+GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS \
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER \
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR \
+OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN \
+IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."));
+}
+
 void GMainWindow::OnMenuAboutCitra() {
     AboutDialog about{this};
     about.exec();
@@ -5030,6 +5141,8 @@ int LaunchQtFrontend(int argc, char* argv[]) {
     // Process any pending events before executing the app (prevents freeze-on–boot on macOS)
     app.processEvents();
 
+	Core::importQueuedZipPass();
+	
     int result = app.exec();
     return result;
 }

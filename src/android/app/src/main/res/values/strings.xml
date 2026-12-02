@@ -1163,4 +1163,18 @@
     <string name="download_cancelled_description">Please restart the download to prevent issues with having incomplete system files.</string>
     <string name="home_menu_warning">System Files Warning</string>
     <string name="home_menu_warning_description">Due to how slow Android\'s storage access framework is for accessing Azahar\'s files, downloading multiple versions of system files can dramatically slow down loading for applications, save states, and the Applications list. Only download the files that you require to avoid any issues with loading speeds.</string>
+    <string name="grid_menu_core_export_zippass">Export ZipPass Data</string>
+    <string name="grid_menu_core_import_zippass">Import ZipPass Data</string>
+    <string name="export_zippass_description">Export StreetPass data as a zip file</string>
+    <string name="import_zippass_description">Import StreetPass data as a zip file</string>
+    <string name="clear_streetpass_config">Clear StreetPass Configuration</string>
+    <string name="clear_streetpass_config_description">In case something went wrong with ZipPass</string>
+    <string name="zippass_file_not_found">Import Failed. ZipPass file not found.</string>
+    <string name="zippass_import_successful">Import successful.</string>
+    <string name="zippass_import_failed">Import failed.</string>
+    <string name="zippass_import_nothing">Nothing to import.</string>
+    <string name="zippass_export_successful">Export successful.</string>
+    <string name="zippass_export_failed">Export failed.</string>
+    <string name="zippass_export_nothing">Nothing to export.</string>
+    <string name="zippass_clear_success">Clear successful.</string>
 </resources>
