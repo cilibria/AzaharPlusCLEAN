@@ -297,6 +297,9 @@ class EmulationActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if(!NativeLibrary.isRunning()) {
+            NativeLibrary.resetProgramId()
+        }
         EmulationLifecycleUtil.removeHook(onShutdown)
         NativeLibrary.playTimeManagerStop()
         isEmulationRunning = false

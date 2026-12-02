@@ -1279,6 +1279,12 @@ void IOFile::Swap(IOFile& other) noexcept {
     std::swap(flags, other.flags);
 }
 
+static std::string g_program_id = "";
+void setProgramId(std::string id)
+{
+	g_program_id = id;
+}
+
 bool IOFile::Open() {
     Close();
 

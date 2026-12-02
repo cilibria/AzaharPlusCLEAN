@@ -45,6 +45,7 @@
 #include "core/hw/rsa/rsa.h"
 #include "core/hw/unique_data.h"
 #include "core/loader/loader.h"
+#include "core/loader/ncch.h"
 #include "core/loader/smdh.h"
 #include "core/nus_download.h"
 
@@ -125,16 +126,8 @@ public:
 };
 
 NCCHCryptoFile::NCCHCryptoFile(const std::string& out_file, bool encrypted_content) {
-    if (encrypted_content) {
-        // A console unique crypto file is used to store the decrypted NCCH file. This is done
-        // to prevent Azahar being used as a tool to download easy shareable decrypted contents
-        // from the eshop.
-        file = HW::UniqueData::OpenUniqueCryptoFile(out_file, "wb",
-                                                    HW::UniqueData::UniqueCryptoFileID::NCCH);
-    } else {
-        file = std::make_unique<FileUtil::IOFile>(out_file, "wb");
-    }
-
+	file = std::make_unique<FileUtil::IOFile>(out_file, "wb");
+	
     if (Settings::values.compress_cia_installs) {
         std::array<u8, 4> magic = {'N', 'C', 'C', 'H'};
         file = std::make_unique<FileUtil::Z3DSWriteIOFile>(
@@ -464,30 +457,30 @@ void NCCHCryptoFile::RegisterExheader(std::size_t offset, const u8* data, std::s
     std::memcpy(exheader.data() + (from - start), data + (from - offset), to - from);
 }
 
-static bool IsCallerAuthorizedToDecrypt(Kernel::HLERequestContext& ctx) {
-    u64 caller_tid = ctx.ClientThread()->owner_process.lock()->codeset->program_id;
-    return Common::Hacks::hack_manager.GetHackAllowMode(
-               Common::Hacks::HackType::DECRYPTION_AUTHORIZED, caller_tid,
-               Common::Hacks::HackAllowMode::DISALLOW) == Common::Hacks::HackAllowMode::ALLOW;
-}
-
 void AuthorizeCIAFileDecryption(CIAFile* cia_file, Kernel::HLERequestContext& ctx) {
-    if (IsCallerAuthorizedToDecrypt(ctx)) {
-        LOG_INFO(Service_AM, "Authorized encrypted CIA installation.");
-        cia_file->decryption_authorized = true;
-        cia_file->do_signature_checks = true;
-    }
+    LOG_INFO(Service_AM, "Authorized encrypted CIA installation.");
+    cia_file->decryption_authorized = true;
+    cia_file->do_signature_checks = false;
 }
 
 void CIAFile::AuthorizeDecryptionFromHLE() {
     decryption_authorized = true;
-    do_signature_checks = true;
+    do_signature_checks = false;
 }
 
 CIAFile::CIAFile(Core::System& system_, Service::FS::MediaType media_type, bool from_cdn_)
-    : system(system_), from_cdn(from_cdn_), decryption_authorized(false), media_type(media_type),
+    : system(system_), from_cdn(from_cdn_), decryption_authorized(true), media_type(media_type),
       decryption_state(std::make_unique<DecryptionState>()),
       verification_state(std::make_unique<VerificationState>()) {
+	if(Loader::getProgramId() == "0004000003070C00"
+	|| Loader::getProgramId() == "0004000000030600"
+	|| Loader::getProgramId() == "0004000000030700"
+	|| Loader::getProgramId() == "0004000000030800"
+	|| Loader::getProgramId() == "0004000000030A00")
+	{
+		LOG_ERROR(Service_AM, "Tactical decryption avoidance");
+		decryption_authorized = false;
+	}
     // If data is being installing from CDN, provide a fake header to the container so that
     // it's not uninitialized.
     if (from_cdn) {
@@ -570,6 +563,7 @@ CIAFile::PreparedTitleMetadata CIAFile::PrepareTitleMetadata(Service::FS::MediaT
                                                              std::span<const u8> tmd_data,
                                                              std::size_t offset,
                                                              bool do_signature_checks) {
+    do_signature_checks = false;
     PreparedTitleMetadata prepared{};
     InstallResult& res = prepared.install_result;
     res.type = InstallResult::Type::TMD;
@@ -633,6 +627,7 @@ CIAFile::PreparedTitleMetadata CIAFile::PrepareAdditionalContent(Service::FS::Me
                                                                  bool is_update,
                                                                  FileSys::TitleMetadata tmd,
                                                                  bool do_signature_checks) {
+    do_signature_checks = false;
     PreparedTitleMetadata prepared{};
     prepared.install_result.type = InstallResult::Type::TMD;
     // On hardware, the TMD is checked again when each content is imported, so an installed
@@ -726,15 +721,20 @@ ResultVal<std::size_t> CIAFile::WriteContentData(u64 offset, std::size_t length,
                     install_results.push_back(current_content_install_result);
                 }
                 current_content_index = static_cast<u16>(i);
-                current_content_file =
-                    std::make_unique<NCCHCryptoFile>(content_file_paths[i], decryption_authorized);
-                current_content_file->decryption_authorized = decryption_authorized;
+                // Signature verification needs the parsed NCCH header even for uncompressed output.
+                if (Settings::values.compress_cia_installs || do_signature_checks) {
+                    current_content_file =
+                        std::make_unique<NCCHCryptoFile>(content_file_paths[i], decryption_authorized);
+                    current_content_file->decryption_authorized = decryption_authorized;
+                } else {
+                    current_content_file.reset();
+                    content_files.emplace_back(content_file_paths[i], "wb");
+                }
 
                 current_content_install_result.type = InstallResult::Type::APP;
                 current_content_install_result.install_full_path = content_file_paths[i];
                 current_content_install_result.result = ResultSuccess;
             }
-            auto& file = *current_content_file;
 
             std::vector<u8> temp(buffer + (range_min - offset),
                                  buffer + (range_min - offset) + available_to_write);
@@ -760,8 +760,14 @@ ResultVal<std::size_t> CIAFile::WriteContentData(u64 offset, std::size_t length,
                 verification_state->content_hash[i].Update(temp.data(), temp.size());
             }
 
-            file.Write(temp.data(), temp.size());
-            if (file.IsError()) {
+            bool write_failed;
+            if (current_content_file) {
+                current_content_file->Write(temp.data(), temp.size());
+                write_failed = current_content_file->IsError();
+            } else {
+                write_failed = content_files.back().WriteBytes(temp.data(), temp.size()) != temp.size();
+            }
+            if (write_failed) {
                 // This can never happen in real HW
                 current_content_install_result.result =
                     Result(ErrCodes::InvalidImportState, ErrorModule::AM,
@@ -902,6 +908,7 @@ Result CIAFile::ApplyContentPreparation(PreparedTitleMetadata&& prepared) {
 
     current_content_file.reset();
     current_content_index = -1;
+    content_files.clear();
     content_file_paths = std::move(prepared.content_paths);
 
     if (do_signature_checks) {
@@ -1239,6 +1246,7 @@ void TicketFile::Flush() const {}
 
 ResultVal<std::pair<u64, u64>> TicketFile::Commit(std::span<const u8> ticket_data,
                                                   bool do_signature_checks) {
+    do_signature_checks = false;
     FileSys::Ticket ticket;
     if (ticket.Load(ticket_data, 0) == Loader::ResultStatus::Success) {
         // Personalized tickets are only valid on the console they were issued to.
@@ -1483,6 +1491,8 @@ InstallStatus InstallCIA(const std::string& path,
                          std::function<ProgressCallback>&& update_callback) {
     LOG_INFO(Service_AM, "Installing {}...", path);
 
+	Loader::resetProgramId();
+
     if (!FileUtil::Exists(path)) {
         LOG_ERROR(Service_AM, "File {} does not exist!", path);
         return InstallStatus::ErrorFileNotFound;
@@ -1503,8 +1513,10 @@ InstallStatus InstallCIA(const std::string& path,
                 Core::System::GetInstance(),
                 Service::AM::GetTitleMediaType(container.GetTitleMetadata().GetTitleID()));
 
-            if (container.GetTitleMetadata().HasEncryptedContent(container.GetHeader())) {
-                LOG_ERROR(Service_AM, "File {} is encrypted! Aborting...", path);
+            bool title_key_available = container.GetTicket().GetTitleKey().has_value();
+            if (!title_key_available && container.GetTitleMetadata().HasEncryptedContent()) {
+                LOG_ERROR(Service_AM, "File {} is encrypted and no title key is available! Aborting...",
+                          path);
                 return InstallStatus::ErrorEncrypted;
             }
 
@@ -1622,33 +1634,6 @@ InstallStatus CheckCIAToInstall(const std::string& path, bool& is_compressed, bo
 
     FileSys::CIAContainer container;
     if (container.Load(in_file.get()) == Loader::ResultStatus::Success) {
-        in_file->Seek(0, SEEK_SET);
-        const FileSys::TitleMetadata& tmd = container.GetTitleMetadata();
-
-        if (tmd.HasEncryptedContent(container.GetHeader())) {
-            return InstallStatus::ErrorEncrypted;
-        }
-
-        // Skip checks for TWL titles which have SRL instead of NCCH
-        const bool is_twl = (tmd.GetTitleID() & TWL_TITLE_ID_FLAG) != 0;
-        for (size_t i = 0; !is_twl && i < tmd.GetContentCount(); i++) {
-            if (!container.IsContentPresent(i)) {
-                continue;
-            }
-            u64 offset = container.GetContentOffset(i);
-            NCCH_Header ncch;
-            const auto read = in_file->ReadAtBytes(&ncch, sizeof(ncch), offset);
-            if (read != sizeof(ncch)) {
-                return InstallStatus::ErrorInvalid;
-            }
-            if (ncch.magic != FileUtil::MakeMagic('N', 'C', 'C', 'H')) {
-                return InstallStatus::ErrorInvalid;
-            }
-            if (!ncch.no_crypto) {
-                return InstallStatus::ErrorEncrypted;
-            }
-        }
-
         return InstallStatus::Success;
     }
 
@@ -4501,7 +4486,7 @@ void Module::Interface::EndImportTicket(Kernel::HLERequestContext& ctx) {
         // The ticket file can still be written to or closed while the ticket is being
         // installed, so work on a copy of its data.
         async_data->ticket_data = ticket_file.Unwrap()->GetData();
-        async_data->do_signature_checks = IsCallerAuthorizedToDecrypt(ctx);
+        async_data->do_signature_checks = false;
 
         ctx.RunAsync(
             [this, async_data](Kernel::HLERequestContext& ctx) {
@@ -4550,35 +4535,20 @@ void Module::Interface::BeginImportTitle(Kernel::HLERequestContext& ctx) {
         std::make_shared<CurrentImportingTitle>(Core::System::GetInstance(), title_id, media_type);
 
     std::scoped_lock lock(am->am_lists_mutex);
-    const bool do_signature_checks = IsCallerAuthorizedToDecrypt(ctx);
-    std::optional<FileSys::Ticket> ticket;
-    Result check_result = ResultUnknown;
-    const auto range = am->am_ticket_list.equal_range(title_id);
-    for (auto it = range.first; it != range.second && !ticket; it++) {
-        FileSys::Ticket candidate;
-        if (candidate.Load(title_id, it->second) != Loader::ResultStatus::Success) {
-            continue;
-        }
-        if (do_signature_checks) {
-            // On hardware, the ticket is checked again whenever it is used. A title can
-            // have several tickets (for example, one installed earlier from a CIA), so
-            // here we iterate all tickets and use the one that verifies.
-            check_result = VerifyTicket(candidate);
-            if (check_result.IsError()) {
-                LOG_WARNING(Service_AM, "Installed ticket {:016X} of {:016X} does not verify",
-                            it->second, title_id);
-                continue;
-            }
-        }
-        ticket = std::move(candidate);
+    auto entries = am->am_ticket_list.find(title_id);
+    if (entries == am->am_ticket_list.end()) {
+        // Ticket is not installed
+        rb.Push(ResultUnknown);
+        return;
     }
-    if (!ticket) {
-        // No valid ticket is installed
-        rb.Push(do_signature_checks ? check_result : ResultUnknown);
+    FileSys::Ticket ticket;
+    if (ticket.Load(title_id, (*entries).second) != Loader::ResultStatus::Success) {
+        // Ticket failed to load
+        rb.Push(ResultUnknown);
         return;
     }
 
-    Result res = am->importing_title->cia_file.ProvideTicket(*ticket);
+    Result res = am->importing_title->cia_file.ProvideTicket(ticket);
     if (res.IsError()) {
         // Failed to load ticket
         rb.Push(res);

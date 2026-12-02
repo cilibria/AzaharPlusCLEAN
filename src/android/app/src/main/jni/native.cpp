@@ -54,6 +54,7 @@
 #include "jni/camera/still_image_camera.h"
 #include "jni/config.h"
 #include "network/announce_multiplayer_session.h"
+#include "core/loader/ncch.h"
 
 #ifdef ENABLE_OPENGL
 #include "jni/emu_window/emu_window_gl.h"
@@ -902,6 +903,10 @@ jboolean Java_org_citra_citra_1emu_NativeLibrary_onGamePadEvent([[maybe_unused]]
     }
 
     return static_cast<jboolean>(consumed);
+}
+
+void Java_org_citra_citra_1emu_NativeLibrary_resetProgramId(JNIEnv *env, jobject thiz) {
+    Loader::resetProgramId();
 }
 
 jboolean Java_org_citra_citra_1emu_NativeLibrary_onGamePadMoveEvent(

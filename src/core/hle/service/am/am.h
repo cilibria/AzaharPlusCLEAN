@@ -270,7 +270,7 @@ public:
     void AuthorizeDecryptionFromHLE();
 
     bool SignatureChecksEnabed() const {
-        return do_signature_checks;
+        return false;
     }
 
     Result VerifyContent(u16 content_index);
@@ -314,6 +314,7 @@ private:
     std::unique_ptr<NCCHCryptoFile> current_content_file;
     InstallResult current_content_install_result{};
     std::vector<InstallResult> install_results;
+    std::vector<FileUtil::IOFile> content_files;
     Service::FS::MediaType media_type;
 
     class DecryptionState;
