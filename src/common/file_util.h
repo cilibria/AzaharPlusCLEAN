@@ -51,6 +51,7 @@
 namespace FileUtil {
 
 void setProgramId(std::string id);
+std::string getCecId(std::string programId);
 
 // User paths for GetUserPath
 enum class UserPath {
@@ -133,6 +134,8 @@ private:
 
 // Returns the size of filename (64bit)
 [[nodiscard]] u64 GetSize(const std::string& filename);
+
+time_t GetDate(const std::string& filename);
 
 // Overloaded GetSize, accepts file descriptor
 [[nodiscard]] u64 GetSize(int fd);
