@@ -545,3 +545,6 @@ if(NOT USE_SYSTEM_XXHASH)
         message(STATUS "Disabling SIMD for xxHash")
     endif()
 endif()
+
+set(ENABLE_OPENSSL OFF CACHE BOOL "" FORCE)
+add_subdirectory(libzip EXCLUDE_FROM_ALL)
