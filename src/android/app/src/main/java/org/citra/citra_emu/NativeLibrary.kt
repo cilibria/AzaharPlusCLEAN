@@ -259,6 +259,8 @@ object NativeLibrary {
     fun uninstallTitle(titleId: Long, mediaType: Game.MediaType): Boolean =
         uninstallTitle(titleId, mediaType.value)
 
+    external fun downloadTitleFromNus(title: Long): InstallStatus
+
     external fun nativeFileExists(path: String): Boolean
 
     external fun deleteOpenGLShaderCache(titleId: Long)
