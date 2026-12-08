@@ -1,11 +1,12 @@
 name: citra-build
 
 on:
-  push:
-    branches: [ "*" ]
-    tags: [ "*" ]
-  pull_request:
-    branches: [ master ]
+  # push:
+  #   branches: [ "*" ]
+  #   tags: [ "*" ]
+  # pull_request:
+  #   branches: [ master ]
+  workflow_dispatch:
 
 permissions:
   id-token: write
@@ -453,3 +454,32 @@ jobs:
           subject-path: |
             artifacts/*.dockerimage
           sbom-path: artifacts/docker-room.spdx.json
+
+  publish:
+    name: Publish GitHub release
+    if: ${{ github.ref_type == 'tag' }}
+    needs:
+      - source
+      - linux-x86_64
+      - linux-arm64
+      - macos
+      - windows
+      - android
+      - docker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*"
+          path: release
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Azahar ${{ github.ref_name }}
+          files: release/**/*
+          fail_on_unmatched_files: true
