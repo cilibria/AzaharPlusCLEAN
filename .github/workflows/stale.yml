@@ -1,8 +1,8 @@
 name: azahar-stale
 
 on:
-  schedule:
-    - cron: "0 0 * * *"
+  # schedule:
+  #   - cron: "0 0 * * *"
 
 jobs:
   stale-issues:
